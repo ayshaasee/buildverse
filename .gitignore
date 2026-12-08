@@ -1,7 +1,3 @@
-# Environment variables and secrets
-.env
-.env.*
-!.env.example
 
 # Python
 __pycache__/
@@ -9,20 +5,49 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+.mypy_cache/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
 
 # Node
 node_modules/
 dist/
-.vite/
+coverage/
 
 # Java / Maven
 target/
-*.class
 
 # IDE
-.vscode/
 .idea/
+.vscode/
+*.iml
 
-# OS
+# Git
+.git/
+
+# Generated workspaces and validation runs
+ai-service/workspace/
+
+# Temporary review files
+buildverse-review/
+buildverse-review.zip
+debug-info.txt
+test-log.txt
+
+# Logs
+*.log
+
+# OS files
 .DS_Store
 Thumbs.db
+# Temporary testing and backup scripts
+ai-service/app/repository_inspector.backup.py
+ai-service/app/test_gemini.py
+ai-service/app/check_models.py
+ai-service/check_models.py

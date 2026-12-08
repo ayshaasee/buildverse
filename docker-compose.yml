@@ -1,0 +1,22 @@
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: buildverse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: buildverse
+      POSTGRES_USER: buildverse
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "5433:5432"
+    volumes:
+      - buildverse_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U buildverse -d buildverse"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  buildverse_data:

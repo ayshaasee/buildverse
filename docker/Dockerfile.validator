@@ -1,0 +1,16 @@
+
+FROM eclipse-temurin:21-jdk
+
+# Install Git and Maven
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git maven \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create a non-root user for build execution
+RUN useradd --create-home --uid 10001 validator
+
+WORKDIR /workspace
+
+USER validator
+
+CMD ["bash"]

@@ -1,0 +1,24 @@
+
+:root {
+  /* Backgrounds */
+  --bv-bg: #151B24;
+  --bv-surface: #1D2733;
+  --bv-surface-raised: #26364A;
+
+  /* Borders */
+  --bv-border: #344253;
+
+  /* Text */
+  --bv-text: #E8E5DC;
+  --bv-muted: #AEBBCB;
+
+  /* Accent colors */
+  --bv-blue: #75AEEA;
+  --bv-mint: #83C9AD;
+  --bv-peach: #E9A987;
+
+  /* Shape */
+  --bv-radius-sm: 8px;
+  --bv-radius-md: 12px;
+  --bv-radius-lg: 18px;
+}
