@@ -3,6 +3,8 @@ package com.buildverse.backend.entity;
 
 import java.time.LocalDateTime;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -44,9 +46,10 @@ public class ExperimentEvent {
         return id;
     }
 
-    public Experiment getExperiment() {
-        return experiment;
-    }
+    @JsonIgnore
+public Experiment getExperiment() {
+    return experiment;
+}
 
     public void setExperiment(Experiment experiment) {
         this.experiment = experiment;

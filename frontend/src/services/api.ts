@@ -601,23 +601,41 @@ export interface Experiment {
     approvalUpdatedAt: string | null;
 }
 
+
+
 export async function getExperiments(
     projectId: number
 ): Promise<Experiment[]> {
-    const response = await fetch(
-        `${BACKEND_URL}/api/projects/${projectId}/experiments`
-    );
+    const url = `${BACKEND_URL}/api/projects/${projectId}/experiments`;
 
-    const data = await response.json().catch(() => null);
+    const response = await fetch(url);
+    const rawBody = await response.text();
 
-    if (!response.ok) {
-        throw new Error(
-            data?.message || "Unable to fetch experiments"
-        );
+    console.log("PROJECT ID:", projectId);
+    console.log("HTTP STATUS:", response.status);
+    console.log("RAW API RESPONSE:", JSON.stringify(rawBody));
+
+    let data: unknown = null;
+
+    try {
+        data = rawBody ? JSON.parse(rawBody) : null;
+    } catch {
+        console.error("Invalid JSON returned by experiments API");
     }
 
-    return data;
+    console.log("PARSED RESPONSE:", data);
+
+    if (!response.ok) {
+        throw new Error("Unable to fetch experiments");
+    }
+
+    if (!Array.isArray(data)) {
+        throw new Error("Experiments API did not return an array");
+    }
+
+    return data as Experiment[];
 }
+
 
 export async function getExperiment(
     projectId: number,
@@ -641,7 +659,8 @@ export async function getExperiment(
 export async function createExperiment(
     projectId: number,
     name: string,
-    description: string
+    description: string,
+    idempotencyKey: string
 ): Promise<Experiment> {
     const response = await fetch(
         `${BACKEND_URL}/api/projects/${projectId}/experiments`,
@@ -649,6 +668,7 @@ export async function createExperiment(
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
+                "Idempotency-Key": idempotencyKey,
             },
             body: JSON.stringify({ name, description }),
         }
@@ -664,7 +684,6 @@ export async function createExperiment(
 
     return data;
 }
-
 
 
 export async function updateExperimentApproval(

@@ -41,6 +41,45 @@ from fastapi import Request
 import traceback
 
 
+def raise_ai_service_error(error: Exception, operation: str):
+    status_code = getattr(error, "code", None) or getattr(error, "status_code", None)
+
+    error_text = str(error).upper()
+
+    try:
+        status_code = int(status_code) if status_code is not None else None
+    except (TypeError, ValueError):
+        status_code = None
+
+    if status_code == 429 or "RESOURCE_EXHAUSTED" in error_text:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "AI_QUOTA_EXCEEDED",
+                "message": "AI provider quota or rate limit exceeded. Please try again later.",
+            },
+        )
+
+    if status_code in (401, 403, 500, 502, 503, 504):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "AI_PROVIDER_UNAVAILABLE",
+                "message": "AI provider is unavailable or could not process the request.",
+            },
+        )
+
+    traceback.print_exc()
+
+    raise HTTPException(
+        status_code=500,
+        detail={
+            "error": "AI_OPERATION_FAILED",
+            "message": f"Unable to {operation}.",
+        },
+    )
+
+
 app = FastAPI(
     title="Buildverse AI Service",
     description="AI-powered software experimentation engine",
@@ -195,11 +234,7 @@ def generate_change_plan_endpoint(repo_name: str, request: ChangePlanRequest):
         raise HTTPException(status_code=400, detail=str(error))
 
     except Exception as error:
-        from fastapi import HTTPException
-
-        raise HTTPException(
-            status_code=500, detail=f"Unable to generate change plan: {str(error)}"
-        )
+        raise_ai_service_error(error, "generate change plan")
 
 
 @app.post("/repositories/{repo_name}/patches")
@@ -225,11 +260,7 @@ def generate_code_patches_endpoint(repo_name: str, request: ChangePlanRequest):
         raise HTTPException(status_code=400, detail=str(error))
 
     except Exception as error:
-        from fastapi import HTTPException
-
-        raise HTTPException(
-            status_code=500, detail=f"Unable to generate code patches: {str(error)}"
-        )
+        raise_ai_service_error(error, "generate code patches")
 
 
 @app.post("/repositories/{repo_name}/patches/from-plan")
@@ -276,11 +307,7 @@ def generate_patches_from_plan_endpoint(
         raise HTTPException(status_code=400, detail=str(error))
 
     except Exception as error:
-        traceback.print_exc()
-
-        raise HTTPException(
-            status_code=500, detail=f"Unable to generate patches: {str(error)}"
-        )
+        raise_ai_service_error(error, "generate code patches")
 
 
 @app.post("/repositories/{repo_name}/experiments/{experiment_id}/workspace")
@@ -572,9 +599,14 @@ async def validate_experiment(
 
         return {"message": "Validation completed.", "validation": saved_result}
 
-    except Exception as exc:
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    except Exception:
+        traceback.print_exc()
         raise HTTPException(
-            status_code=500, detail=f"Validation workflow failed: {str(exc)}"
+            status_code=500,
+            detail="Validation workflow failed. Please try again."
         )
 
 
@@ -649,7 +681,4 @@ async def generate_agent_workspace_corrections(
         raise HTTPException(status_code=400, detail=str(exc))
 
     except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Correction generation failed: {str(exc)}",
-        )
+        raise_ai_service_error(exc, "generate agent corrections")

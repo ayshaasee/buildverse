@@ -271,8 +271,8 @@ def apply_experiment_patches(repo_name: str, experiment_id: int, patches: dict) 
         if not isinstance(new_content, str):
             raise ValueError("Patch content must be a string.")
 
-        if len(new_content) > 12000:
-            raise ValueError("Patch content exceeds the 12,000 character limit.")
+        if len(new_content) > 50000:
+            raise ValueError("Patch content exceeds the 50,000 character limit.")
 
         if operation == "modify":
             if not target_path.is_file():
@@ -397,9 +397,8 @@ def apply_agent_generated_patches(
 
     if len(changes) > 15:
         raise ValueError("Maximum 15 patches allowed.")
-
-    validated = []
     already_applied = []
+    validated = []
     seen_paths = set()
 
     sensitive_names = {
@@ -505,7 +504,7 @@ def apply_agent_generated_patches(
         if not isinstance(new_content, str):
             raise ValueError("Invalid new file content.")
 
-        if len(new_content) > 12000:
+        if len(new_content) > 50000:
             raise ValueError("Patch exceeds content limit.")
 
         if operation == "modify":
@@ -535,7 +534,6 @@ def apply_agent_generated_patches(
             if original_content != "":
                 raise ValueError("Invalid create-file baseline.")
 
-            
             if target.is_file():
                 existing_content = target.read_text(encoding="utf-8")
 
@@ -601,7 +599,8 @@ def apply_agent_generated_patches(
         # 7. Verify the original repository was untouched.
 
         current_original_status = source_repo.git.status("--porcelain=v1", "-z")
-            # Record existing experiment changes so unrelated work is preserved.
+
+        # Record existing experiment changes so unrelated work is preserved.
         original_experiment_files = set(
             repo.git.diff("HEAD", "--name-only").splitlines()
         )
@@ -612,9 +611,7 @@ def apply_agent_generated_patches(
 
         # 8. Verify exactly the intended files changed.
 
-            changed_files = set(
-            repo.git.diff("HEAD", "--name-only").splitlines()
-        )
+        changed_files = set(repo.git.diff("HEAD", "--name-only").splitlines())
         changed_files.update(repo.untracked_files)
 
         expected_files = original_experiment_files | {
@@ -622,9 +619,7 @@ def apply_agent_generated_patches(
         }
 
         if changed_files != expected_files:
-            raise RuntimeError(
-                "Experiment diff contains unexpected file changes."
-            )
+            raise RuntimeError("Experiment diff contains unexpected file changes.")
 
         return {
             "agent_run_id": agent_run_id,
@@ -638,7 +633,7 @@ def apply_agent_generated_patches(
             "already_applied_files": already_applied,
             "total_files": len(applied),
             "total_already_applied": len(already_applied),
-            
+
             "total_files": len(applied),
             "status": "APPLIED",
         }
@@ -1339,13 +1334,8 @@ def build_dependency_graph(java_files):
             }
         )
 
-    # Connect production classes through dependency injection
-    dependency_fields = {
-        "constructor_dependencies": "constructor",
-        "field_dependencies": "field",
-        "setter_dependencies": "setter",
-    }
-
+    # Connect production classes through Java imports.
+    # This captures dependencies on enums, interfaces and ordinary classes.
     for java_file in java_files:
         if java_file.get("is_test", False):
             continue
@@ -1358,28 +1348,29 @@ def build_dependency_graph(java_files):
 
         source_id = f"{package}.{name}"
 
-        for field, injection_type in dependency_fields.items():
-            for dependency in java_file.get(field, []):
-                target_id = dependency["package"]
+        for imported_class in java_file.get("imports", []):
+            target_id = imported_class
 
-                if target_id not in class_lookup:
-                    continue
+            # Ignore external libraries and unresolved imports.
+            if target_id not in class_lookup:
+                continue
 
-                edge_key = (source_id, target_id)
+            # Ignore self-imports.
+            if source_id == target_id:
+                continue
 
-                if edge_key not in edges:
-                    edges[edge_key] = {
-                        "source": source_id,
-                        "target": target_id,
-                        "injection_types": [],
-                        "relationship_types": [],
-                    }
+            edge_key = (source_id, target_id)
 
-                if injection_type not in edges[edge_key]["injection_types"]:
-                    edges[edge_key]["injection_types"].append(injection_type)
+            if edge_key not in edges:
+                edges[edge_key] = {
+                    "source": source_id,
+                    "target": target_id,
+                    "injection_types": [],
+                    "relationship_types": [],
+                }
 
-                if "dependency" not in edges[edge_key]["relationship_types"]:
-                    edges[edge_key]["relationship_types"].append("dependency")
+            if "import" not in edges[edge_key]["relationship_types"]:
+                edges[edge_key]["relationship_types"].append("import")
 
         # Connect JPA entities through their annotated fields
     for java_file in java_files:
@@ -1998,6 +1989,13 @@ def create_agent_workspace(repo_name: str, experiment_id: int) -> dict:
 
     experiments_root = (WORKSPACE / "experiments").resolve()
 
+    if (
+        not repo_name
+        or Path(repo_name).name != repo_name
+        or repo_name in {".", ".."}
+    ):
+        raise ValueError("Invalid repository name.")
+
     experiment_path = (
         experiments_root / repo_name / f"experiment-{experiment_id}"
     ).resolve()
@@ -2007,6 +2005,12 @@ def create_agent_workspace(repo_name: str, experiment_id: int) -> dict:
 
     if not experiment_path.is_dir():
         raise ValueError("Experiment workspace not found.")
+
+    for item in experiment_path.rglob("*"):
+        if item.is_symlink():
+            raise ValueError(
+                f"Symbolic links are not allowed in experiment: {item}"
+            )
 
     expected_branch = f"buildverse/experiment-{experiment_id}"
     experiment_repo = Repo(experiment_path)
@@ -2165,7 +2169,7 @@ def apply_agent_workspace_patches(workspace_path: str, patches: dict) -> dict:
         new_content = change.get("new_content")
         original_content = change.get("original_content")
 
-        if not isinstance(new_content, str) or len(new_content) > 12000:
+        if not isinstance(new_content, str) or len(new_content) > 50000:
             raise ValueError("Invalid patch content.")
 
         if operation == "modify":
@@ -2300,7 +2304,7 @@ def apply_agent_workspace_patches(workspace_path: str, patches: dict) -> dict:
 
 
 def delete_experiment_workspace(repo_name: str, experiment_id: int) -> dict:
-    """Remove an experiment Git worktree and its branch."""
+    """Safely remove an experiment Git worktree and its branch."""
 
     source_path = (WORKSPACE / repo_name).resolve()
     experiments_root = (WORKSPACE / "experiments" / repo_name).resolve()
@@ -2318,16 +2322,35 @@ def delete_experiment_workspace(repo_name: str, experiment_id: int) -> dict:
     if not source_path.is_dir() or not (source_path / ".git").exists():
         raise ValueError("Source repository not found.")
 
-    if not workspace_path.exists():
-        raise ValueError("Experiment workspace not found.")
-
     source_repo = Repo(source_path)
-
     branch_name = f"buildverse/experiment-{experiment_id}"
 
-    source_repo.git.worktree("remove", "--force", str(workspace_path))
+    branch_exists = branch_name in [branch.name for branch in source_repo.branches]
 
-    if branch_name in [branch.name for branch in source_repo.branches]:
+    # Nothing remains to delete. Treat this as successful cleanup.
+    if not workspace_path.exists() and not branch_exists:
+        return {
+            "experiment_id": experiment_id,
+            "repository": repo_name,
+            "status": "ALREADY_ABSENT",
+        }
+
+    # Remove the worktree if it exists.
+    if workspace_path.exists():
+        if workspace_path.is_symlink() or not workspace_path.is_dir():
+            raise ValueError("Invalid experiment workspace path.")
+
+        source_repo.git.worktree("remove", "--force", str(workspace_path))
+
+    # Delete only this experiment's branch, if it exists.
+    if branch_exists:
+        worktree_list = source_repo.git.worktree("list", "--porcelain")
+
+        if f"branch refs/heads/{branch_name}" in worktree_list:
+            raise ValueError(
+                "Experiment branch is still checked out in a Git worktree."
+            )
+
         source_repo.git.branch("-D", branch_name)
 
     return {

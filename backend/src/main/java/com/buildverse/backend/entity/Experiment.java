@@ -11,6 +11,10 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.util.ArrayList;
+import java.util.List;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.OneToMany;
 
 @Entity
 @Table(name = "experiments")
@@ -23,7 +27,7 @@ public class Experiment {
     @Column(nullable = false)
     private String name;
 
-    @Column(length = 2000)
+    @Column(columnDefinition = "TEXT")
     private String description;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -36,13 +40,16 @@ public class Experiment {
     @Column(nullable = false, unique = true)
     private String workspacePath;
 
+    @Column(name = "idempotency_key", unique = true, length = 36)
+    private String idempotencyKey;
+
     @Column(nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
     @Column(nullable = false)
     private String approvalStatus = "PENDING";
 
-    @Column(length = 2000)
+    @Column(columnDefinition = "TEXT")
     private String approvalComment;
 
     private LocalDateTime approvedAt;
@@ -51,9 +58,19 @@ public class Experiment {
 
     public Experiment() {
     }
+    @OneToMany(
+        mappedBy = "experiment",
+        cascade = CascadeType.REMOVE,
+        orphanRemoval = true
+    )
+    private List<ExperimentEvent> events = new ArrayList<>();
 
     public Long getId() {
         return id;
+    }
+
+    public List<ExperimentEvent> getEvents() {
+        return events;
     }
 
     public String getName() {
@@ -129,5 +146,12 @@ public class Experiment {
 
     public void setApprovalUpdatedAt(LocalDateTime approvalUpdatedAt) {
         this.approvalUpdatedAt = approvalUpdatedAt;
+    }
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 }

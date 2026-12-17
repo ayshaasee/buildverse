@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
+import org.springframework.web.bind.annotation.RequestHeader;
 import com.buildverse.backend.dto.ExperimentEventResponse;
 import com.buildverse.backend.entity.Experiment;
 import com.buildverse.backend.service.ExperimentEventService;
@@ -39,17 +39,19 @@ public class ExperimentController {
     }
 
     @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    public Experiment createExperiment(
-            @PathVariable Long projectId,
-            @RequestBody Map<String, String> request) {
+@ResponseStatus(HttpStatus.CREATED)
+public Experiment createExperiment(
+        @PathVariable Long projectId,
+        @RequestHeader("Idempotency-Key") String idempotencyKey,
+        @RequestBody Map<String, String> request) {
 
-        return experimentService.createExperiment(
-                projectId,
-                request.get("name"),
-                request.get("description")
-        );
-    }
+    return experimentService.createExperiment(
+            projectId,
+            request.get("name"),
+            request.get("description"),
+            idempotencyKey
+    );
+}
 
     @GetMapping
     public List<Experiment> getExperiments(

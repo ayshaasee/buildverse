@@ -211,27 +211,27 @@ class AgentExecutionWorkflowTests {
                 response("""
                     {"result":{"workspace_path":"test-workspace"}}
                     """),
-            
+
                 response("""
                     {"status":"success"}
                     """),
-            
+
                 response(failedValidation),
-            
+
                 response(diagnosis),
-            
+
                 response(corrections),
-            
+
                 response("""
                     {"status":"success"}
                     """),
-            
+
                 response(passedValidation)
             );
-            
+
             java.util.Iterator<HttpResponse<String>> responseIterator =
                     simulatedResponses.iterator();
-            
+
             doAnswer(invocation -> responseIterator.next())
                     .when(service)
                     .sendJsonRequest(anyString(), anyString());
@@ -264,34 +264,34 @@ class AgentExecutionWorkflowTests {
                 .sendJsonRequest(anyString(), anyString());
     }
 
-    
+
     @Test
-    void shouldFailWhenAllCorrectionAttemptsAreExhausted() throws Exception {
-    
+    void shouldStopWhenSameValidationFailureRepeats() throws Exception {
+
         // Create test entities.
         Project project = new Project();
         setId(project, 1L);
         project.setName("spring-petclinic");
-    
+
         Experiment experiment = new Experiment();
         setId(experiment, 10L);
         experiment.setName("Performance experiment");
         experiment.setProject(project);
-    
+
         AgentRun run = new AgentRun();
         setId(run, 20L);
         run.setTask("Improve pet type caching");
         run.setProject(project);
         run.setExperiment(experiment);
         run.setStatus("PATCHES_READY");
-    
+
         AgentPatch patch = new AgentPatch();
         patch.setAgentRun(run);
         patch.setExperiment(experiment);
         patch.setStatus("GENERATED");
-    
+
         String file = "src/main/java/org/springframework/samples/petclinic/owner/OwnerRepository.java";
-    
+
         String originalPatch = """
             {
               "changes": [
@@ -305,9 +305,9 @@ class AgentExecutionWorkflowTests {
               ]
             }
             """.formatted(file);
-    
+
         patch.setPatchJson(originalPatch);
-    
+
         AgentStep planStep = new AgentStep();
         planStep.setStepType("PLAN_GENERATED");
         planStep.setOutput("""
@@ -321,30 +321,30 @@ class AgentExecutionWorkflowTests {
               "related_files_to_review": []
             }
             """.formatted(file));
-    
+
         // Mock repositories.
         AgentRunRepository runRepository = mock(AgentRunRepository.class);
         AgentStepRepository stepRepository = mock(AgentStepRepository.class);
         AgentPatchRepository patchRepository = mock(AgentPatchRepository.class);
         ProjectRepository projectRepository = mock(ProjectRepository.class);
         ExperimentService experimentService = mock(ExperimentService.class);
-    
+
         when(runRepository.findByIdAndProjectId(20L, 1L))
                 .thenReturn(Optional.of(run));
 
                 when(runRepository.findByIdAndProjectIdWithDetails(20L, 1L))
-                .thenReturn(Optional.of(run));      
-    
+                .thenReturn(Optional.of(run));
+
         when(patchRepository.findByIdAndAgentRunIdAndExperimentId(
                 any(), any(), any()))
                 .thenReturn(Optional.of(patch));
-    
+
         when(projectRepository.findById(1L))
                 .thenReturn(Optional.of(project));
-    
+
         when(stepRepository.findByAgentRunIdOrderByStepNumberAsc(20L))
                 .thenReturn(List.of(planStep));
-    
+
         AgentExecutionService service = spy(
                 new AgentExecutionService(
                         runRepository,
@@ -356,7 +356,7 @@ class AgentExecutionWorkflowTests {
                         new ObjectMapper()
                 )
         );
-    
+
         String failedValidation = """
             {
               "validation": {
@@ -368,7 +368,7 @@ class AgentExecutionWorkflowTests {
               }
             }
             """;
-    
+
         String diagnosis = """
             {
               "diagnosis": {
@@ -376,7 +376,7 @@ class AgentExecutionWorkflowTests {
               }
             }
             """;
-    
+
         String corrections = """
             {
               "corrections": {
@@ -393,58 +393,61 @@ class AgentExecutionWorkflowTests {
               }
             }
             """.formatted(file);
-    
+
         // Prepare all simulated HTTP responses before Mockito stubbing.
         List<HttpResponse<String>> simulatedResponses =
                 new java.util.ArrayList<>();
-    
+
         simulatedResponses.add(response("""
             {"result":{"workspace_path":"test-workspace"}}
             """));
-    
+
         simulatedResponses.add(response("""
             {"status":"success"}
             """));
-    
+
         // Simulate three unsuccessful correction attempts.
-        for (int i = 0; i < 3; i++) {
-            simulatedResponses.add(response(failedValidation));
-            simulatedResponses.add(response(diagnosis));
-            simulatedResponses.add(response(corrections));
-            simulatedResponses.add(response("""
-                {"status":"success"}
-                """));
-        }
-    
+        // Simulate the same failure twice.
+for (int i = 0; i < 2; i++) {
+    simulatedResponses.add(response(failedValidation));
+
+    if (i == 0) {
+        simulatedResponses.add(response(diagnosis));
+        simulatedResponses.add(response(corrections));
+        simulatedResponses.add(response("""
+            {"status":"success"}
+            """));
+    }
+}
         // Fourth validation still fails after the correction limit.
         simulatedResponses.add(response(failedValidation));
-    
+
         java.util.Iterator<HttpResponse<String>> responseIterator =
                 simulatedResponses.iterator();
-    
+
         doAnswer(invocation -> responseIterator.next())
                 .when(service)
                 .sendJsonRequest(anyString(), anyString());
-    
+
         // Execute the workflow.
         service.runAutonomousValidation(1L, 20L, 30L);
-    
+
         // Verify that the failed workflow is never marked ready.
         assertEquals("FAILED", run.getStatus());
-        assertEquals(3, run.getRetryCount());
-    
+        assertEquals(1, run.getRetryCount());
         assertNotNull(run.getErrorMessage());
         assertTrue(run.getErrorMessage().contains(
                 "Autonomous validation did not pass"));
-    
+
         // The final patch must not be saved as ready for approval.
         verify(patchRepository, never()).saveAndFlush(patch);
-    
+
         // The original patch must remain unchanged in the database entity.
         assertEquals(originalPatch, patch.getPatchJson());
-    
-        verify(service, times(15))
-                .sendJsonRequest(anyString(), anyString());
+
+
+        verify(service, times(7))
+        .sendJsonRequest(anyString(), anyString());
     }
-    
+
 }

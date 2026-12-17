@@ -3606,3 +3606,156 @@ button:disabled {
     opacity: 0.55;
     cursor: not-allowed;
 }
+/* =========================================
+   AGENT RUNS — REFINED PAGE DESIGN
+   Does not affect dashboard project cards
+========================================= */
+
+.agent-runs-page {
+    gap: 20px;
+}
+
+/* Page heading */
+
+.agent-runs-page>.section-heading {
+    padding: 4px 0 16px;
+    margin: 0;
+    border-bottom: 1px solid #2d4053;
+}
+
+.agent-runs-page>.section-heading h2 {
+    font-size: 23px;
+    font-weight: 650;
+    letter-spacing: -0.5px;
+}
+
+.agent-runs-page>.section-heading p {
+    margin-top: 7px;
+    font-size: 12px;
+}
+
+/* Back button */
+
+.agent-runs-page>.section-heading .secondary-button {
+    margin: 0;
+    padding: 9px 14px;
+    border: 1px solid #3a5269;
+    border-radius: 8px;
+    background: #203247;
+    color: #b9dff5;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.agent-runs-page>.section-heading .secondary-button:hover {
+    background: #29435b;
+    border-color: #65b8e8;
+}
+
+/* Main history panel */
+
+.agent-runs-page .agent-runs-section {
+    margin: 0;
+    padding: 23px;
+    background: #151f2b;
+    border: 1px solid #304358;
+    border-radius: 14px;
+}
+
+/* Panel heading */
+
+.agent-runs-page .agent-runs-header {
+    padding-bottom: 17px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid #2b3d50;
+}
+
+.agent-runs-page .agent-runs-header h2 {
+    font-size: 20px;
+}
+
+.agent-runs-page .agent-runs-header p {
+    line-height: 1.6;
+}
+
+/* Individual execution cards */
+
+.agent-runs-page .agent-run-card {
+    padding: 18px;
+    background: #192532;
+    border-color: #304358;
+    border-radius: 11px;
+}
+
+.agent-runs-page .agent-run-card:hover {
+    background: #1d2c3a;
+    border-color: #527b9b;
+}
+
+/* Run details */
+
+.agent-runs-page .agent-run-details {
+    background: #131e29;
+    border-color: #304358;
+}
+
+.agent-runs-page .agent-run-report {
+    background: #131e29;
+}
+
+/* Mobile */
+
+@media (max-width: 700px) {
+    .agent-runs-page>.section-heading {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .agent-runs-page>.section-heading .secondary-button {
+        width: fit-content;
+    }
+
+    .agent-runs-page .agent-runs-section {
+        padding: 16px;
+    }
+}
+/* Dedicated Agent Runs page only */
+.architecture-section.agent-runs-page {
+    margin-top: 0;
+}
+
+.architecture-section.agent-runs-page>.agent-runs-section {
+    margin-top: 0;
+}
+/* Agent Runs button on project cards */
+.project-card .agent-runs-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: row;
+    gap: 8px;
+    margin: 12px 0 0 8px;
+    padding: 10px 15px;
+    border: 1px solid #3b789b;
+    border-radius: 8px;
+    background: #192c3b;
+    color: #8dcaf0;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.project-card .agent-runs-button:hover {
+    border-color: #65b8e8;
+    background: #23445a;
+    color: #ffffff;
+    transform: translateY(-1px);
+}
+
+.project-card .agent-runs-button:focus-visible {
+    outline: 2px solid #65b8e8;
+    outline-offset: 3px;
+}

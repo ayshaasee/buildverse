@@ -12,4 +12,9 @@ public interface ExperimentRepository extends JpaRepository<Experiment, Long> {
     List<Experiment> findByProjectIdOrderByCreatedAtDesc(Long projectId);
 
     Optional<Experiment> findByIdAndProjectId(Long id, Long projectId);
+
+    Optional<Experiment> findByProjectIdAndIdempotencyKey(
+        Long projectId,
+        String idempotencyKey
+);
 }

@@ -1,0 +1,22 @@
+**Buildverse – Autonomous AI Software Engineering Platform**  
+*Java 21, Spring Boot, React, TypeScript, Python, FastAPI, Gemini API, PostgreSQL, Docker, Git*
+
+- Architected a multi-service AI-powered software engineering platform that transforms natural-language developer requirements into structured implementation plans and code changes.
+- Developed Spring Boot and FastAPI REST services integrating Google's Gemini API for intelligent repository analysis, contextual source-file selection, implementation planning and AI-driven code generation.
+- Engineered repository inspection and code-context selection capabilities to analyze project structures, identify relevant source files and support context-aware code modifications.
+- Implemented Git worktree-based isolated experiment environments, enabling proposed code changes to be developed independently of the original repository.
+- Built an AI patch-generation pipeline that produces complete source-file modifications and unified diffs from structured implementation plans.
+- Designed Docker-based build and test validation infrastructure using Maven to evaluate proposed code changes and capture validation results.
+- Implemented experiment lifecycle management, execution history, approval workflows, code-diff comparisons and validation analytics with PostgreSQL persistence.
+- Designed human-in-the-loop controls to ensure developer review and approval before exporting proposed code changes.**Buildverse – Autonomous AI Software Engineering Platform**  
+*Java 21, Spring Boot, React, TypeScript, Python, FastAPI, Gemini API, PostgreSQL, Docker, Git*
+
+- Architected a multi-service AI-powered software engineering platform that transforms natural-language developer requirements into structured implementation plans and code changes.
+- Developed Spring Boot and FastAPI REST services integrating Google's Gemini API for intelligent repository analysis, contextual source-file selection, implementation planning and AI-driven code generation.
+- Engineered repository inspection and code-context selection capabilities to analyze project structures, identify relevant source files and support context-aware code modifications.
+- Implemented Git worktree-based isolated experiment environments, enabling proposed code changes to be developed independently of the original repository.
+- Built an AI patch-generation pipeline that produces complete source-file modifications and unified diffs from structured implementation plans.
+- Designed Docker-based build and test validation infrastructure using Maven to evaluate proposed code changes and capture validation results.
+- Implemented experiment lifecycle management, execution history, approval workflows, code-diff comparisons and validation analytics with PostgreSQL persistence.
+- Designed human-in-the-loop controls to ensure developer review and approval before exporting proposed code changes.
+

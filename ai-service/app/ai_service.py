@@ -228,10 +228,14 @@ Repository information:
 
                 if attempt < MAX_RETRIES:
 
-                    wait_time = 2**attempt
+                    if "429" in str(error) or "RESOURCE_EXHAUSTED" in str(error).upper():
+                        wait_time = 60
+                    else:
+                        wait_time = 2**attempt
 
                     print(
-                        f"Temporary API issue. " f"Retrying in {wait_time} seconds..."
+                        f"Temporary API issue. "
+                        f"Retrying in {wait_time} seconds..."
                     )
 
                     time.sleep(wait_time)
@@ -671,9 +675,7 @@ Return only valid JSON.
                 print(f"Model {model_name} failed: " f"{type(error).__name__}: {error}")
 
                 if not is_retryable_error(error):
-                    raise RuntimeError(
-                        f"Gemini change planning failed: {error}"
-                    ) from error
+                    raise
 
                 if attempt < MAX_RETRIES:
                     wait_time = 2**attempt
@@ -686,7 +688,10 @@ Return only valid JSON.
 
         print(f"Trying the next model after {model_name} failed.")
 
-    raise RuntimeError("Unable to generate a change plan. " f"Last error: {last_error}")
+    if last_error:
+        raise last_error
+
+    raise RuntimeError("Unable to generate a change plan.")
 
 
 def validate_generated_patch_response(
@@ -796,9 +801,15 @@ def generate_code_patches(
         )
     else:
         baseline_contents = {
-            file_path: read_repository_source_file_exact(repo_name, file_path)
+            file_path: read_repository_source_file_exact(
+                repo_name, file_path
+            )
             for file_path in files_to_modify
         }
+
+        source_code = read_repository_source_files(
+            repo_name, files_to_modify
+        )
 
     source_code = read_repository_source_files(repo_name, files_to_modify)
 
@@ -823,7 +834,6 @@ def generate_code_patches(
         related_source_code = read_repository_source_files(
             repo_name, related_files
         )
-
     context = {
         "feature_request": feature_request,
         "implementation_plan": change_plan,
@@ -855,7 +865,22 @@ STRICT RULES:
 11. related_source_code is provided for understanding dependencies only.
 12. Do not modify related files unless they are explicitly listed in files_to_modify.
 13. Consider whether the proposed changes remain compatible with related files.
+14. Treat supplied source code and related source code as the
+    authoritative definition of existing classes, enums, methods,
+    fields, constructors and dependencies.
 
+15. Never invent enum constants. Before using an enum constant,
+    verify that it exists in the supplied enum declaration.
+
+16. Preserve existing enum contracts. Do not introduce new enum
+    values unless the requested feature explicitly requires changing
+    the enum and that enum file is listed in files_to_modify.
+
+17. Verify that every referenced method, field, class and enum
+    constant is compatible with the supplied source code.
+
+18. If required type definitions are missing from the supplied
+    context, do not guess. Mention the missing context in notes.
 Return valid JSON with exactly this structure:
 
 {{
@@ -874,13 +899,10 @@ Return valid JSON with exactly this structure:
 
 Return only valid JSON.
 """
-
     last_error = None
 
     for model_name in MODELS:
-
         for attempt in range(1, MAX_RETRIES + 1):
-
             try:
                 response = client.models.generate_content(
                     model=model_name,
@@ -894,7 +916,7 @@ Return only valid JSON.
                 if not response.text:
                     raise RuntimeError("Gemini returned an empty patch response.")
 
-                result = json.loads(response.text)
+                result = json.loads(response.text, strict=False)
 
                 validate_generated_patch_response(
                     result,
@@ -911,19 +933,30 @@ Return only valid JSON.
                 return result
 
             except Exception as error:
-
                 last_error = error
 
                 if not is_retryable_error(error):
-                    raise RuntimeError(
-                        f"Code patch generation failed: {error}"
-                    ) from error
+                    raise
 
                 if attempt < MAX_RETRIES:
-                    time.sleep(2**attempt)
+                    delay = min(5 * (2 ** (attempt - 1)), 30)
 
-    raise RuntimeError(f"Unable to generate code patches. Last error: {last_error}")
+                    print(
+                        f"Gemini request failed for {model_name}. "
+                        f"Retrying in {delay} seconds. "
+                        f"Attempt {attempt}/{MAX_RETRIES}. "
+                        f"Error: {error}"
+                    )
 
+                    time.sleep(delay)
+
+    if last_error:
+        raise RuntimeError(
+            f"Patch generation failed after trying all configured models: "
+            f"{last_error}"
+        ) from last_error
+
+    raise RuntimeError("Unable to generate code patches.")
 
 def generate_patch_diffs(repository_data: dict, patches: dict) -> dict:
 
@@ -1067,7 +1100,7 @@ Return only valid JSON.
                 if not response.text:
                     raise RuntimeError("Gemini returned an empty failure diagnosis.")
 
-                result = json.loads(response.text)
+                result = parse_ai_json_response(response.text)
 
                 required_keys = {
                     "root_cause",
@@ -1105,6 +1138,61 @@ Return only valid JSON.
     )
 
 
+def parse_ai_json_response(response_text: str) -> dict:
+    """Parse AI-generated JSON while tolerating trailing commas."""
+
+    if not response_text:
+        raise ValueError("AI returned an empty JSON response.")
+
+    cleaned = []
+    in_string = False
+    escaped = False
+    index = 0
+
+    while index < len(response_text):
+        char = response_text[index]
+
+        if in_string:
+            cleaned.append(char)
+
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+
+        elif char == '"':
+            in_string = True
+            cleaned.append(char)
+
+        elif char == ",":
+            next_index = index + 1
+
+            while (
+                next_index < len(response_text) and response_text[next_index].isspace()
+            ):
+                next_index += 1
+
+            if next_index < len(response_text) and response_text[next_index] in "}]":
+                index += 1
+                continue
+
+            cleaned.append(char)
+
+        else:
+            cleaned.append(char)
+
+        index += 1
+
+    result = json.loads("".join(cleaned))
+
+    if not isinstance(result, dict):
+        raise ValueError("AI response must be a JSON object.")
+
+    return result
+
+
 def generate_agent_corrections(
     workspace_path: str,
     diagnosis: dict,
@@ -1116,7 +1204,7 @@ def generate_agent_corrections(
         raise ValueError("The diagnosis does not recommend another attempt.")
 
     recommended_fixes = diagnosis.get("recommended_fixes", [])
-    
+
     allowed_file_set = set(allowed_files or [])
 
     if not allowed_file_set:
@@ -1150,10 +1238,12 @@ def generate_agent_corrections(
     if not files_to_modify:
         raise ValueError("No valid correction file paths were provided.")
 
+    # Give Gemini all verified dependency files as read-only context.
+    # Only files in files_to_modify may be changed.
     source_code = read_agent_workspace_source_files(
-        workspace_path,
-        files_to_modify,
-    )
+    workspace_path,
+    sorted(allowed_file_set),
+)
 
     source_by_path = {item["path"]: item["content"] for item in source_code}
 
@@ -1192,7 +1282,13 @@ STRICT RULES:
 8. Return complete updated file contents.
 9. Do not claim that corrections have been tested.
 10. These corrections will be applied only to an isolated agent workspace.
-
+11. Treat repository interfaces and existing test mocks as contracts.
+12. Before changing a repository method call, inspect its declaration
+    and all supplied test stubs for that method.
+13. Preserve existing business rules, including severity and status filters.
+14. Never change production behavior merely to make an inconsistent test pass.
+15. If the failure cannot be explained by the supplied source and test
+    evidence, do not invent a correction. Explain the missing evidence.
 Return valid JSON with exactly this structure:
 
 {{
@@ -1229,7 +1325,7 @@ Return only valid JSON.
                 if not response.text:
                     raise RuntimeError("Gemini returned an empty correction response.")
 
-                result = json.loads(response.text)
+                result = parse_ai_json_response(response.text)
 
                 validate_generated_patch_response(
                     result,

@@ -1,6 +1,7 @@
 
 package com.buildverse.backend.service;
-
+import java.util.Set;
+import java.util.HashSet;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -9,11 +10,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
-
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import com.buildverse.backend.entity.AgentPatch;
 import com.buildverse.backend.entity.AgentRun;
 import com.buildverse.backend.entity.AgentStep;
@@ -63,6 +67,28 @@ public class AgentExecutionService {
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .build();
+    }
+    private String createFailureFingerprint(Map<?, ?> validation) {
+        try {
+            Object failureDetails = validation.get("failureDetails");
+String evidence = failureDetails == null
+        ? ""
+        : failureDetails.toString();
+
+            if (evidence.isBlank()) {
+                evidence = String.valueOf(validation);
+            }
+
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(evidence.getBytes(StandardCharsets.UTF_8));
+
+            return java.util.HexFormat.of().formatHex(hash);
+
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(
+                    "Unable to fingerprint validation failure", e
+            );
+        }
     }
 
     // --------------------------------------------------
@@ -129,14 +155,14 @@ public class AgentExecutionService {
             );
 
             if (planResponse.statusCode() < 200
-                    || planResponse.statusCode() >= 300) {
-
-                throw new IllegalStateException(
-                        "FastAPI plan request failed: "
-                                + planResponse.body()
-                );
-            }
-
+        || planResponse.statusCode() >= 300) {
+    throw new IllegalStateException(
+            formatAiServiceError(
+                    planResponse,
+                    "Change-plan generation"
+            )
+    );
+}
             Map<?, ?> planResult = objectMapper.readValue(
                     planResponse.body(),
                     Map.class
@@ -161,38 +187,44 @@ public class AgentExecutionService {
             // STEP 3: Reuse selected experiment or create a new one
 
             Experiment experiment = run.getExperiment();
-            
+
             if (experiment == null) {
-            
+
                 String experimentName = "Agent Run " + run.getId();
-            
-                experiment = experimentService.createExperiment(
-                        projectId,
-                        experimentName,
-                        run.getTask()
-                );
-            
+
+                String idempotencyKey = UUID.nameUUIDFromBytes(
+                    ("agent-run-" + run.getId())
+                            .getBytes(StandardCharsets.UTF_8)
+            ).toString();
+
+            experiment = experimentService.createExperiment(
+                    projectId,
+                    experimentName,
+                    run.getTask(),
+                    idempotencyKey
+            );
+
             } else if ("FAILED".equals(experiment.getStatus())
                     || "CREATED".equals(experiment.getStatus())
                     || experiment.getWorkspacePath() == null
                     || experiment.getWorkspacePath().isBlank()) {
-            
+
                 throw new IllegalStateException(
                         "Selected experiment workspace is not ready."
                 );
             }
-            
+
             // Diagnostic logs MUST be outside the if/else blocks.
             System.out.println("EXECUTION EXPERIMENT STATUS: "
                     + experiment.getStatus());
-            
+
             System.out.println("EXECUTION WORKSPACE PATH: "
                     + experiment.getWorkspacePath());
-            
+
             run.setExperiment(experiment);
             run.setStatus("READY_FOR_PATCHING");
             agentRunRepository.save(run);
-            
+
             saveStep(
                     run,
                     4,
@@ -299,12 +331,13 @@ Map<String, Object> patchRequest = Map.of(
             HttpResponse<String> patchResponse =
                     sendJsonRequest(url, patchRequestJson);
 
-            if (patchResponse.statusCode() < 200
+                    if (patchResponse.statusCode() < 200
                     || patchResponse.statusCode() >= 300) {
-
                 throw new IllegalStateException(
-                        "FastAPI patch generation failed: "
-                                + patchResponse.body()
+                        formatAiServiceError(
+                                patchResponse,
+                                "Patch generation"
+                        )
                 );
             }
 
@@ -387,8 +420,8 @@ Map<String, Object> patchRequest = Map.of(
         }
     }
 
-    
-    
+
+
 @Async("agentTaskExecutor")
 public void runAutonomousValidation(
         Long projectId,
@@ -516,6 +549,7 @@ public void runAutonomousValidation(
 
         String finalStatus = null;
         Map<?, ?> lastValidation = null;
+        Set<String> previousFailureFingerprints = new HashSet<>();
 
         while (true) {
 
@@ -581,6 +615,23 @@ public void runAutonomousValidation(
                         "Unexpected validation status: " + finalStatus);
             }
 
+            String failureFingerprint =
+        createFailureFingerprint(validation);
+
+if (!previousFailureFingerprints.add(failureFingerprint)) {
+    saveStep(
+            run,
+            stepNumber++,
+            "REPEATED_FAILURE_DETECTED",
+            "Correction stopped because the same validation failure repeated.",
+            Map.of("fingerprint", failureFingerprint),
+            validation
+    );
+
+    finalStatus = "FAILED";
+    break;
+}
+
             // Do not exceed the correction limit.
 
             if (retryCount >= MAX_CORRECTION_ATTEMPTS) {
@@ -599,12 +650,15 @@ public void runAutonomousValidation(
                     "http://127.0.0.1:8000/agent-workspaces/analyze-failures",
                     toJson(diagnosisRequest));
 
-            if (diagnosisResponse.statusCode() < 200
-                    || diagnosisResponse.statusCode() >= 300) {
-                throw new IllegalStateException(
-                        "Gemini diagnosis failed: "
-                                + diagnosisResponse.body());
-            }
+                    if (diagnosisResponse.statusCode() < 200
+        || diagnosisResponse.statusCode() >= 300) {
+    throw new IllegalStateException(
+            formatAiServiceError(
+                    diagnosisResponse,
+                    "Failure diagnosis"
+            )
+    );
+}
 
             Map<?, ?> diagnosisResponseData = objectMapper.readValue(
                     diagnosisResponse.body(), Map.class);
@@ -635,10 +689,10 @@ public void runAutonomousValidation(
             // STEP 5: Build verified correction allowlist
 
             java.util.Set<String> allowedFiles = new java.util.LinkedHashSet<>();
-            
+
             // Include files from the original patch.
             Object originalChanges = patches.get("changes");
-            
+
             if (originalChanges instanceof List<?> originalChangeList) {
                 for (Object item : originalChangeList) {
                     if (item instanceof Map<?, ?> change
@@ -647,10 +701,10 @@ public void runAutonomousValidation(
                     }
                 }
             }
-            
+
             // Include verified files from the implementation plan.
             Object plannedFiles = savedPlan.get("files_to_modify");
-            
+
             if (plannedFiles instanceof List<?> plannedFileList) {
                 for (Object item : plannedFileList) {
                     if (item instanceof Map<?, ?> fileInfo
@@ -660,7 +714,7 @@ public void runAutonomousValidation(
                     }
                 }
             }
-            
+
             // Include related files identified by the implementation plan.
             // Include only verified existing related files.
 Object relatedFiles = savedPlan.get("related_files_to_review");
@@ -678,28 +732,33 @@ if (relatedFiles instanceof List<?> relatedFileList) {
                 throw new IllegalStateException(
                         "No verified files available for autonomous corrections.");
             }
-            
+
             // STEP 6: Generate corrections
-            
+
             Map<String, Object> correctionRequest = Map.of(
                     "workspace_path", workspacePath,
                     "diagnosis", diagnosis,
                     "allowed_files", allowedFiles);
-            
+
             HttpResponse<String> correctionResponse = sendJsonRequest(
                     "http://127.0.0.1:8000/agent-workspaces/generate-corrections",
                     toJson(correctionRequest));
-            
-            if (correctionResponse.statusCode() < 200
-                    || correctionResponse.statusCode() >= 300) {
-                throw new IllegalStateException(
-                        "Correction generation failed: "
-                                + correctionResponse.body());
-            }
-            
+
+
+                    if (correctionResponse.statusCode() < 200
+        || correctionResponse.statusCode() >= 300) {
+    throw new IllegalStateException(
+            formatAiServiceError(
+                    correctionResponse,
+                    "Correction generation"
+            )
+    );
+}
+
+
             Map<?, ?> correctionResponseData = objectMapper.readValue(
                     correctionResponse.body(), Map.class);
-            
+
             if (!(correctionResponseData.get("corrections")
                     instanceof Map<?, ?> corrections)
                     || !(corrections.get("changes")
@@ -989,7 +1048,7 @@ public Map<String, Object> approveGeneratedPatch(
                         throw new IllegalStateException(
                                 "Only successfully validated patches can be approved.");
                     }
-                    
+
                     if (!"PENDING".equals(patch.getApprovalStatus())) {
                         throw new IllegalStateException(
                                 "This patch already has an approval decision.");
@@ -1016,35 +1075,35 @@ public Map<String, Object> approveGeneratedPatch(
     // SAFE AGENT PATCH APPLICATION
     // Applies a specific generated patch to its own experiment.
     // --------------------------------------------------
-    
+
     public Map<String, Object> applyGeneratedPatch(
             Long projectId,
             Long runId,
             Long patchId) throws Exception {
-    
+
         // 1. Verify that the run belongs to this project.
         AgentRun run = agentRunRepository
                 .findByIdAndProjectId(runId, projectId)
                 .orElseThrow(() ->
                         new IllegalArgumentException("Agent run not found."));
-    
+
         if (!"PATCHES_READY".equals(run.getStatus())) {
             throw new IllegalStateException(
                     "Agent run is not ready for patch application. Current status: "
                             + run.getStatus()
             );
         }
-    
+
         // 2. Verify that the run has an experiment.
         Experiment experiment = run.getExperiment();
-    
+
         if (experiment == null) {
             throw new IllegalStateException(
                     "This agent run has no associated experiment.");
         }
-    
+
         Long experimentId = experiment.getId();
-    
+
         // 3. Retrieve the exact patch and verify ownership.
         AgentPatch patch = agentPatchRepository
                 .findByIdAndAgentRunIdAndExperimentId(
@@ -1056,53 +1115,53 @@ public Map<String, Object> approveGeneratedPatch(
                         new IllegalArgumentException(
                                 "Patch does not belong to this agent run and experiment."
                         ));
-    
+
                         if (!"APPROVED".equals(patch.getApprovalStatus())) {
                             throw new IllegalStateException(
                                     "Patch cannot be applied without human approval. Current approval status: "
                                             + patch.getApprovalStatus()
                             );
                         }
-        
-    
+
+
         // 4. Retrieve the repository associated with the project.
         Project project = projectRepository.findById(projectId)
                 .orElseThrow(() ->
                         new IllegalArgumentException("Project not found."));
-    
+
         // 5. Read the stored patch JSON.
         Map<?, ?> patches = objectMapper.readValue(
                 patch.getPatchJson(),
                 Map.class
         );
-    
+
         if (patches == null || !(patches.get("changes") instanceof List<?> changes)
                 || changes.isEmpty()) {
             throw new IllegalStateException(
                     "Stored patch does not contain valid changes.");
         }
-    
+
         // 6. Prepare the autonomous application request.
         Map<String, Object> applyRequest = Map.of(
                 "agent_run_id", runId,
                 "patch_id", patchId,
                 "patches", patches
         );
-    
+
         String requestJson = toJson(applyRequest);
-    
+
         String url = "http://127.0.0.1:8000/repositories/"
                 + project.getName()
                 + "/experiments/"
                 + experimentId
                 + "/agent-apply-patches";
-    
+
         // 7. Send the request to FastAPI.
         HttpResponse<String> response = sendJsonRequest(
                 url,
                 requestJson
         );
-    
+
         if (response.statusCode() < 200
                 || response.statusCode() >= 300) {
             throw new IllegalStateException(
@@ -1110,26 +1169,26 @@ public Map<String, Object> approveGeneratedPatch(
                             + response.body()
             );
         }
-    
+
         Map<?, ?> applicationResult = objectMapper.readValue(
                 response.body(),
                 Map.class
         );
-    
+
         if (applicationResult == null
                 || !"success".equals(applicationResult.get("status"))) {
             throw new IllegalStateException(
                     "FastAPI did not confirm successful patch application.");
         }
-    
+
         // 8. Update the database only after FastAPI confirms success.
         patch.setStatus("APPLIED");
         agentPatchRepository.saveAndFlush(patch);
-    
+
         run.setStatus("PATCHES_APPLIED");
         run.setErrorMessage(null);
         agentRunRepository.save(run);
-    
+
         // 9. Record the application in agent execution history.
         saveStep(
                 run,
@@ -1143,7 +1202,7 @@ public Map<String, Object> approveGeneratedPatch(
                 ),
                 applicationResult
         );
-    
+
         return Map.of(
                 "agentRunId", runId,
                 "patchId", patchId,
@@ -1214,6 +1273,46 @@ public Map<String, Object> approveGeneratedPatch(
     // --------------------------------------------------
     // HTTP HELPERS
     // --------------------------------------------------
+
+    private String formatAiServiceError(
+            HttpResponse<String> response,
+            String operation) {
+
+        String fallback = operation
+                + " failed (HTTP "
+                + response.statusCode()
+                + ").";
+
+        try {
+            Map<?, ?> root = objectMapper.readValue(
+                    response.body(),
+                    Map.class
+            );
+
+            Object detail = root.get("detail");
+
+            if (detail instanceof Map<?, ?> detailMap) {
+                Object error = detailMap.get("error");
+                Object message = detailMap.get("message");
+
+                if (error instanceof String errorCode
+                        && message instanceof String errorMessage) {
+                    return errorCode + ": " + errorMessage;
+                }
+            }
+
+            if (detail instanceof String detailMessage) {
+                return operation + " failed: " + detailMessage;
+            }
+
+        } catch (Exception ignored) {
+            // Use the fallback for unexpected response formats.
+        }
+
+        return fallback;
+    }
+
+
 
     HttpResponse<String> sendJsonRequest(
             String url,

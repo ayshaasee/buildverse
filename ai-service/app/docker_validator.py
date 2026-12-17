@@ -62,6 +62,12 @@ def prepare_agent_validation_workspace(agent_workspace_path: str) -> Path:
     if source_path == AGENT_WORKSPACES_ROOT or not source_path.is_dir():
         raise ValueError("Agent workspace not found.")
 
+    for item in source_path.rglob("*"):
+        if item.is_symlink():
+            raise ValueError(
+                f"Symbolic links are not allowed in agent workspace: {item}"
+            )
+
     validation_root = (WORKSPACE / "agent-validation-runs").resolve()
 
     run_path = (validation_root / uuid.uuid4().hex).resolve()
@@ -148,7 +154,19 @@ def parse_surefire_reports(run_path: Path) -> dict:
 def execute_validation_container(run_path: Path, timeout_seconds: int = 1200) -> dict:
     """Execute Maven tests inside Docker with a reliable timeout."""
 
-    run_path = run_path.resolve()
+    run_path = Path(run_path).resolve()
+
+    allowed_roots = [
+        RUNS_ROOT.resolve(),
+        (WORKSPACE / "agent-validation-runs").resolve(),
+    ]
+
+    is_allowed = any(
+        run_path != root and run_path.is_relative_to(root) for root in allowed_roots
+    )
+
+    if not is_allowed:
+        raise ValueError("Invalid validation run workspace path.")
 
     if not run_path.is_dir():
         raise ValueError("Validation run workspace not found.")

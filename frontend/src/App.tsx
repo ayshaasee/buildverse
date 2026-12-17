@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -13,7 +13,7 @@ import {
   FolderGit2,
   GitBranch,
   LayoutDashboard,
-  
+
   Orbit,
   Search,
   Settings2,
@@ -81,6 +81,39 @@ import ExperimentTimeline from "./components/ExperimentTimeline";
 
 function App() {
 
+    function formatAgentRunError(error: string): string {
+        const jsonStart = error.indexOf("{");
+
+        if (jsonStart === -1) {
+            return error;
+        }
+
+        try {
+            const parsed = JSON.parse(error.slice(jsonStart));
+            const detail = parsed.detail;
+
+            if (typeof detail === "object" && detail !== null) {
+                const code = detail.error;
+                const message = detail.message;
+
+                if (typeof message === "string") {
+                    return typeof code === "string"
+                        ? `${code}: ${message}`
+                        : message;
+                }
+            }
+
+            if (typeof detail === "string") {
+                return detail;
+            }
+        } catch {
+            return error;
+        }
+
+        return error;
+    }
+
+
     function parseValidationReport(report: string) {
         const getValue = (label: string) => {
             const match = report.match(
@@ -125,6 +158,9 @@ const [repoLoading, setRepoLoading] = useState(false);
 const [repoError, setRepoError] = useState("");
 const [selectedProject, setSelectedProject] = useState("");
 const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
+    const [activeProjectView, setActiveProjectView] = useState<
+        "architecture" | "agent-runs"
+    >("architecture");
     const [selectedRepoName, setSelectedRepoName] = useState("");
 const [dependencyGraph, setDependencyGraph] =
   useState<DependencyGraphData | null>(null);
@@ -150,10 +186,13 @@ const [graphError, setGraphError] = useState("");
     const [experiments, setExperiments] = useState<Experiment[]>([]);
     const [showCreateExperiment, setShowCreateExperiment] = useState(false);
     const [newExperimentName, setNewExperimentName] = useState("");
+    const [creatingExperiment, setCreatingExperiment] = useState(false);
+    const createExperimentInProgress = useRef(false);
     const [newExperimentDescription, setNewExperimentDescription] = useState("");
     const [selectedExperimentId, setSelectedExperimentId] = useState<number | "">("");
     const [selectedExperiment, setSelectedExperiment] =
         useState<Experiment | null>(null);
+    const createExperimentKey = useRef<string | null>(null);
     const [resetLoading, setResetLoading] = useState(false);
     const [showResetConfirmation, setShowResetConfirmation] = useState(false);
     const [experimentEvents, setExperimentEvents] = useState<ExperimentEvent[]>([]);
@@ -179,7 +218,7 @@ const [graphError, setGraphError] = useState("");
         useState<CodePatchResponse | null>(null);
     const [approvalStatus, setApprovalStatus] = useState("");
     const [approvalError, setApprovalError] = useState("");
-        
+
 
     const [patchLoading, setPatchLoading] = useState(false);
     const [patchError, setPatchError] = useState("");
@@ -415,6 +454,8 @@ await loadProjects();
 }
 
     async function handleViewArchitecture(project: Project) {
+
+        setActiveProjectView("architecture");
         const projectName = project.name;
 
         setSelectedProject(projectName);
@@ -467,6 +508,18 @@ await loadProjects();
             });
 
         await Promise.all([graphRequest, summaryRequest]);
+    }
+
+    function handleViewAgentRuns(project: Project) {
+        setSelectedProject(project.name);
+        setSelectedProjectId(project.id);
+        setSelectedRepoName(
+            project.fullName.split("/").pop() || project.name
+        );
+
+        setSelectedNode(null);
+        setActiveProjectView("agent-runs");
+        setExpandedAgentRunId(null);
     }
 
     const handleToggleAgentRunDetails = async (runId: number) => {
@@ -957,7 +1010,7 @@ await loadProjects();
 
         return diffRows;
     }
-    
+
     const refreshExperimentHistory = async (experimentId: number) => {
         if (!selectedProjectId) return;
 
@@ -1075,7 +1128,10 @@ await loadProjects();
             setValidationRunning(false);
         }
     }
+
     async function handleCreateExperiment() {
+        if (createExperimentInProgress.current) return;
+
         if (selectedProjectId === null) {
             setValidationError("Please select a project first.");
             return;
@@ -1086,14 +1142,24 @@ await loadProjects();
             return;
         }
 
+        createExperimentInProgress.current = true;
+        setCreatingExperiment(true);
+
         try {
             setValidationError("");
+
+            if (!createExperimentKey.current) {
+                createExperimentKey.current = crypto.randomUUID();
+            }
 
             await createExperiment(
                 selectedProjectId,
                 newExperimentName.trim(),
-                newExperimentDescription.trim()
+                newExperimentDescription.trim(),
+                createExperimentKey.current
             );
+
+            createExperimentKey.current = null;
 
             const updatedExperiments = await getExperiments(selectedProjectId);
             setExperiments(updatedExperiments);
@@ -1107,8 +1173,12 @@ await loadProjects();
                     ? error.message
                     : "Unable to create experiment"
             );
+        } finally {
+            createExperimentInProgress.current = false;
+            setCreatingExperiment(false);
         }
     }
+
 
     async function handleDeleteExperiment(experimentId: number) {
         if (selectedProjectId === null) {
@@ -1285,7 +1355,7 @@ await loadProjects();
             (item.failedRuns / maxTrendRuns) *
             (chartBottom - chartTop);
 
-       
+
         return {
             ...item,
             x,
@@ -1317,6 +1387,161 @@ await loadProjects();
     const trendSuccessRate = totalTrendRuns > 0
         ? Number(((totalTrendPassed / totalTrendRuns) * 100).toFixed(1))
             : 0;
+
+
+    void activeProjectView;
+    const renderAgentRunsSection = (showHeader = true) => (
+        <div className="agent-runs-section">
+            {showHeader && (
+            <div className="agent-runs-header">
+                <div>
+                    <span className="inspector-eyebrow">
+                        <Sparkles size={14} /> AUTONOMOUS ENGINEERING
+                    </span>
+                    <h2>Agent Runs</h2>
+                    <p>Review previous AI execution sessions and their outcomes.</p>
+                </div>
+
+                <span className="project-count">
+                    {agentRuns.length} runs
+                </span>
+
+            </div>
+            )}
+            {agentRunDeleteError && (
+                <p className="repository-error">{agentRunDeleteError}</p>
+            )}
+            {agentRunsLoading ? (
+                <p>Loading Agent Runs...</p>
+            ) : agentRunsError ? (
+                <p className="repository-error">{agentRunsError}</p>
+            ) : agentRuns.length === 0 ? (
+                <div className="validation-empty">
+                    No Agent Runs yet. Generate your first AI implementation.
+                </div>
+            ) : (
+                <div className="agent-runs-list">
+                    {agentRuns.map((run) => (
+                        <div className="agent-run-card" key={run.id}>
+                            <div className="agent-run-card-main">
+                                <div>
+                                    <span className="agent-run-id">
+                                        AGENT RUN #{run.id}
+                                    </span>
+                                    <h3>{run.task}</h3>
+                                    <p>
+                                        Experiment:{" "}
+                                        {run.experimentId
+                                            ? `#${run.experimentId}`
+                                            : "Not linked"}
+                                    </p>
+                                    <small>
+                                        Created:{" "}
+                                        {new Date(run.createdAt).toLocaleString()}
+                                    </small>
+                                </div>
+
+                                <span className={`agent-run-status ${run.status.toLowerCase()}`}>
+                                    {run.status.replaceAll("_", " ")}
+                                </span>
+                            </div>
+
+                            {run.finalReport && (
+                                <details className="agent-run-report">
+                                    <summary>View validation report</summary>
+                                    <pre>{run.finalReport}</pre>
+                                </details>
+                            )}
+
+                            {run.errorMessage && (
+                                <p className="repository-error">
+                                    {formatAgentRunError(run.errorMessage)}
+                                </p>
+                            )}
+
+                            <div className="agent-run-actions">
+                                <button
+                                    type="button"
+                                    className="secondary-button"
+                                    onClick={() => handleToggleAgentRunDetails(run.id)}
+                                >
+                                    {expandedAgentRunId === run.id ? "Hide details" : "View run details"}
+                                </button>
+
+                                <button
+                                    type="button"
+                                    className="agent-run-delete-button"
+                                    disabled={deletingAgentRunId === run.id}
+                                    onClick={() => handleDeleteAgentRun(run.id)}
+                                >
+                                    {deletingAgentRunId === run.id ? "Deleting..." : "Delete"}
+                                </button>
+                            </div>
+
+                            {expandedAgentRunId === run.id && (
+                                <div className="agent-run-details">
+                                    <p><strong>Run ID:</strong> #{run.id}</p>
+                                    <p><strong>Project ID:</strong> {run.projectId}</p>
+                                    <p><strong>Experiment ID:</strong> {run.experimentId ?? "Not linked"}</p>
+                                    <p><strong>Retry count:</strong> {run.retryCount}</p>
+                                    <p><strong>Started:</strong> {run.startedAt ? new Date(run.startedAt).toLocaleString() : "Not started"}</p>
+                                    <p><strong>Completed:</strong> {run.completedAt ? new Date(run.completedAt).toLocaleString() : "Not completed"}</p>
+                                </div>
+
+
+                            )}
+                            <div className="agent-run-patch-info">
+                                <h4>Generated Patch</h4>
+
+                                {agentRunPatchLoading === run.id ? (
+                                    <p>Loading patch information...</p>
+                                ) : agentRunPatchErrors[run.id] ? (
+                                    <p className="repository-error">
+                                        {agentRunPatchErrors[run.id]}
+                                    </p>
+                                ) : agentRunPatches[run.id] === null ? (
+                                    <p>No patch generated for this run.</p>
+                                ) : agentRunPatches[run.id] ? (
+                                    <>
+                                        <p>
+                                            <strong>Patch ID:</strong>{" "}
+                                            #{agentRunPatches[run.id]!.patchId}
+                                        </p>
+                                        <p>
+                                            <strong>Validation:</strong>{" "}
+                                            {agentRunPatches[run.id]!.status}
+                                        </p>
+                                        <p>
+                                            <strong>Review status:</strong>{" "}
+                                            {agentRunPatches[run.id]!.approvalStatus}
+                                        </p>
+                                        <p>
+                                            <strong>Total changes:</strong>{" "}
+                                            {agentRunPatches[run.id]!.totalChanges}
+                                        </p>
+                                        <p>
+                                            <strong>Review comment:</strong>{" "}
+                                            {agentRunPatches[run.id]!.approvalComment || "None"}
+                                        </p>
+                                        <p>
+                                            <strong>Approved at:</strong>{" "}
+                                            {agentRunPatches[run.id]!.approvedAt
+                                                ? new Date(
+                                                    agentRunPatches[run.id]!.approvedAt!
+                                                ).toLocaleString()
+                                                : "Not approved"}
+                                        </p>
+                                    </>
+                                ) : (
+                                    <p>Patch information has not been loaded.</p>
+                                )}
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+            );
 
   return (
     <div className="app-shell">
@@ -1470,17 +1695,35 @@ await loadProjects();
             </div>
           </section>
 
-          <section className="section-heading" id="projects">
-            <div>
-              <h2>Your projects</h2>
-              <p>Your codebases will find their home here.</p>
-            </div>
+                  {activeProjectView !== "agent-runs" && (
+                      <>
+                  <section className="section-heading" id="projects">
+                      <div>
+                          <h2>Your projects</h2>
+                          <p>Your codebases will find their home here.</p>
+                      </div>
 
-            <span className="project-count">
-              <CircleDot size={13} />
-              {projects.length} projects
-            </span>
-          </section>
+                      <div className="project-count">
+                          <CircleDot size={13} />
+                          {projects.length} projects
+                      </div>
+
+                      <button
+                          type="button"
+                          className="primary-button"
+                          onClick={() => {
+                              console.log("Connect button clicked");
+
+                              document
+                                  .getElementById("repository-connection-form")
+                                  ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                          }}
+                      >
+                          <GitBranch size={17} />
+                          Connect repository
+                          <ArrowUpRight size={16} />
+                      </button>
+                  </section>
 
           <section className={`empty-project-card ${projects.length > 0 ? "has-projects" : ""}`}>
             {projects.length === 0 && (
@@ -1494,7 +1737,7 @@ await loadProjects();
                   <i />
                   <i />
                 </div>
-                
+
 
                 <div className="window-content">
                   <div className="window-line line-long" />
@@ -1506,14 +1749,14 @@ await loadProjects();
                   </div>
                 </div>
               </div>
-              
+
 
               <div className="illustration-spark spark-left">✦</div>
               <div className="illustration-spark spark-right">✳</div>
-              
+
             </div>
             )}
-            
+
 {projectsLoading ? (
   <div className="empty-copy">
     <p>Loading your projects...</p>
@@ -1557,6 +1800,15 @@ await loadProjects();
             >
                 View Architecture
             </button>
+
+            <button
+                type="button"
+                className="secondary-button agent-runs-button"
+                onClick={() => handleViewAgentRuns(project)}
+            >
+                <Sparkles size={15} />
+                Agent Runs
+            </button>
       </div>
     ))}
   </div>
@@ -1574,44 +1826,78 @@ await loadProjects();
       your codebase. Then start creating alternative versions
       of your ideas.
     </p>
-
-    <form className="repository-form" onSubmit={handleRepositorySubmit}>
-      <input
-        type="url"
-        placeholder="https://github.com/owner/repository"
-        value={repoUrl}
-        onChange={(e) => setRepoUrl(e.target.value)}
-        required
-      />
-
-      <button
-        className="primary-button"
-        type="submit"
-        disabled={repoLoading}
-      >
-        <GitBranch size={17} />
-        {repoLoading ? "Connecting..." : "Connect repository"}
-        <ArrowUpRight size={16} />
-      </button>
-    </form>
-
-    {repoError && (
-      <p className="repository-error">{repoError}</p>
-    )}
-
-    {repository && (
-      <div className="repository-result">
-        <strong>{repository.fullName}</strong>
-        <p>Repository connected successfully.</p>
-      </div>
-    )}
   </div>
 )}
+<div id="repository-connection-form">
+  <form className="repository-form" onSubmit={handleRepositorySubmit}>
+    <input
+      type="url"
+      placeholder="https://github.com/owner/repository"
+      value={repoUrl}
+      onChange={(e) => setRepoUrl(e.target.value)}
+      required
+    />
+
+    <button
+      className="primary-button"
+      type="submit"
+      disabled={repoLoading}
+    >
+      <GitBranch size={17} />
+      {repoLoading ? "Connecting..." : "Connect repository"}
+      <ArrowUpRight size={16} />
+    </button>
+  </form>
+
+  {repoError && <p className="repository-error">{repoError}</p>}
+
+  {repository && (
+    <div className="repository-result">
+      <strong>{repository.fullName}</strong>
+      <p>Repository connected successfully.</p>
+    </div>
+  )}
+</div>
+
 </section>
+</>
+                  )}
 
 {selectedProject && (
-  <section className="architecture-section">
+    <section
+    className={`architecture-section ${
+        activeProjectView === "agent-runs" ? "agent-runs-page" : ""
+    }`}
+>
+        {activeProjectView === "agent-runs" ? (
+            <>
+                <div className="section-heading">
+                    <div>
+                        <h2>Agent Runs</h2>
+                        <p>Execution history for {selectedProject}</p>
+                    </div>
 
+                    <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => {
+                            const project = projects.find(
+                                (item) => item.id === selectedProjectId
+                            );
+
+                            if (project) {
+                                handleViewArchitecture(project);
+                            }
+                        }}
+                    >
+                        Back to Architecture
+                    </button>
+                </div>
+
+                {renderAgentRunsSection()}
+            </>
+        ) : (
+            <>
     {/* Architecture Explorer Heading */}
     <div className="section-heading">
       <div>
@@ -1620,154 +1906,7 @@ await loadProjects();
       </div>
     </div>
 
-    {/* Agent Runs History */}
-<div className="agent-runs-section">
-    <div className="agent-runs-header">
-        <div>
-            <span className="inspector-eyebrow">
-                <Sparkles size={14} /> AUTONOMOUS ENGINEERING
-            </span>
-            <h2>Agent Runs</h2>
-            <p>Review previous AI execution sessions and their outcomes.</p>
-        </div>
-
-        <span className="project-count">
-            {agentRuns.length} runs
-        </span>
-    </div>
-                              {agentRunDeleteError && (
-                                  <p className="repository-error">{agentRunDeleteError}</p>
-                              )}
-    {agentRunsLoading ? (
-        <p>Loading Agent Runs...</p>
-    ) : agentRunsError ? (
-        <p className="repository-error">{agentRunsError}</p>
-    ) : agentRuns.length === 0 ? (
-        <div className="validation-empty">
-            No Agent Runs yet. Generate your first AI implementation.
-        </div>
-    ) : (
-        <div className="agent-runs-list">
-            {agentRuns.map((run) => (
-                <div className="agent-run-card" key={run.id}>
-                    <div className="agent-run-card-main">
-                        <div>
-                            <span className="agent-run-id">
-                                AGENT RUN #{run.id}
-                            </span>
-                            <h3>{run.task}</h3>
-                            <p>
-                                Experiment:{" "}
-                                {run.experimentId
-                                    ? `#${run.experimentId}`
-                                    : "Not linked"}
-                            </p>
-                            <small>
-                                Created:{" "}
-                                {new Date(run.createdAt).toLocaleString()}
-                            </small>
-                        </div>
-
-                        <span className={`agent-run-status ${run.status.toLowerCase()}`}>
-                            {run.status.replaceAll("_", " ")}
-                        </span>
-                    </div>
-
-                    {run.finalReport && (
-                        <details className="agent-run-report">
-                            <summary>View validation report</summary>
-                            <pre>{run.finalReport}</pre>
-                        </details>
-                    )}
-
-                    {run.errorMessage && (
-                        <p className="repository-error">
-                            {run.errorMessage}
-                        </p>
-                    )}
-
-                    <div className="agent-run-actions">
-                        <button
-                            type="button"
-                            className="secondary-button"
-                            onClick={() => handleToggleAgentRunDetails(run.id)}
-                        >
-                            {expandedAgentRunId === run.id ? "Hide details" : "View run details"}
-                        </button>
-
-                        <button
-                            type="button"
-                            className="agent-run-delete-button"
-                            disabled={deletingAgentRunId === run.id}
-                            onClick={() => handleDeleteAgentRun(run.id)}
-                        >
-                            {deletingAgentRunId === run.id ? "Deleting..." : "Delete"}
-                        </button>
-                    </div>
-
-                    {expandedAgentRunId === run.id && (
-                        <div className="agent-run-details">
-                            <p><strong>Run ID:</strong> #{run.id}</p>
-                            <p><strong>Project ID:</strong> {run.projectId}</p>
-                            <p><strong>Experiment ID:</strong> {run.experimentId ?? "Not linked"}</p>
-                            <p><strong>Retry count:</strong> {run.retryCount}</p>
-                            <p><strong>Started:</strong> {run.startedAt ? new Date(run.startedAt).toLocaleString() : "Not started"}</p>
-                            <p><strong>Completed:</strong> {run.completedAt ? new Date(run.completedAt).toLocaleString() : "Not completed"}</p>
-                        </div>
-
-                        
-                    )}
-                    <div className="agent-run-patch-info">
-                        <h4>Generated Patch</h4>
-
-                        {agentRunPatchLoading === run.id ? (
-                            <p>Loading patch information...</p>
-                        ) : agentRunPatchErrors[run.id] ? (
-                            <p className="repository-error">
-                                {agentRunPatchErrors[run.id]}
-                            </p>
-                        ) : agentRunPatches[run.id] === null ? (
-                            <p>No patch generated for this run.</p>
-                        ) : agentRunPatches[run.id] ? (
-                            <>
-                                <p>
-                                    <strong>Patch ID:</strong>{" "}
-                                    #{agentRunPatches[run.id]!.patchId}
-                                </p>
-                                <p>
-                                    <strong>Validation:</strong>{" "}
-                                    {agentRunPatches[run.id]!.status}
-                                </p>
-                                <p>
-                                    <strong>Review status:</strong>{" "}
-                                    {agentRunPatches[run.id]!.approvalStatus}
-                                </p>
-                                <p>
-                                    <strong>Total changes:</strong>{" "}
-                                    {agentRunPatches[run.id]!.totalChanges}
-                                </p>
-                                <p>
-                                    <strong>Review comment:</strong>{" "}
-                                    {agentRunPatches[run.id]!.approvalComment || "None"}
-                                </p>
-                                <p>
-                                    <strong>Approved at:</strong>{" "}
-                                    {agentRunPatches[run.id]!.approvedAt
-                                        ? new Date(
-                                            agentRunPatches[run.id]!.approvedAt!
-                                        ).toLocaleString()
-                                        : "Not approved"}
-                                </p>
-                            </>
-                        ) : (
-                            <p>Patch information has not been loaded.</p>
-                        )}
-                    </div>
-                </div>
-            ))}
-        </div>
-    )}
-</div>
+    {renderAgentRunsSection()}
 
     {/* AI Repository Summary */}
     <div className="ai-summary-section">
@@ -2210,7 +2349,7 @@ await loadProjects();
 
                         <p>{selectedPatch.summary}</p>
 
-                        
+
 <div className="side-by-side-diff">
     <div className="diff-column">
         <div className="diff-column-header">
@@ -2474,7 +2613,7 @@ await loadProjects();
                     </div>
                 </div>
 
-                
+
 
                 {/* Approval Breakdown */}
                 <div className="analytics-panel">
@@ -2520,12 +2659,12 @@ await loadProjects();
                                     }}
                                 />
                             </div>
-                            
-                            
+
+
                         </div>
-                        
+
                     ))}
-                    
+
                 </div>
                 {/* Validation Trend */}
 <div className="analytics-panel analytics-trend-panel">
@@ -2714,7 +2853,7 @@ await loadProjects();
     )}
 </div>
             </div>
-            
+
         </>
     )}
 
@@ -2760,12 +2899,12 @@ await loadProjects();
             />
 
             <div className="experiment-form-actions">
-                <button
-                    onClick={handleCreateExperiment}
-                    disabled={!newExperimentName.trim()}
-                >
-                    Create Experiment
-                </button>
+            <button
+    onClick={handleCreateExperiment}
+    disabled={!newExperimentName.trim() || creatingExperiment}
+>
+    {creatingExperiment ? "Creating..." : "Create Experiment"}
+</button>
 
                 <button
                     onClick={() => setShowCreateExperiment(false)}
@@ -2777,12 +2916,12 @@ await loadProjects();
     )}
 
     <div className="experiment-list">
-        {experiments.length === 0 ? (
+    {(experiments ?? []).length === 0 ? (
             <div className="validation-empty">
                 No experiments yet. Create your first experiment!
             </div>
         ) : (
-            experiments.map((experiment) => (
+            (experiments ?? []).map((experiment) => (
                 <div className="experiment-card" key={experiment.id}>
                     <div>
                         <h3>{experiment.name}</h3>
@@ -3003,7 +3142,7 @@ await loadProjects();
 )}
 <ExperimentComparison
   repoName={selectedRepoName}
-  experiments={experiments}
+  experiments={experiments ?? []}
 />
 
 {selectedProjectId !== null && (
@@ -3014,7 +3153,7 @@ await loadProjects();
           <p>Compare test results between two experiments.</p>
         </div>
       </div>
-  
+
       <div className="comparison-controls">
         <label>
           First experiment
@@ -3027,16 +3166,16 @@ await loadProjects();
             }
           >
             <option value="">Select experiment</option>
-            {experiments.map((experiment) => (
+            {(experiments ?? []).map((experiment) => (
               <option key={experiment.id} value={experiment.id}>
                 {experiment.name} (#{experiment.id})
               </option>
             ))}
           </select>
         </label>
-  
+
         <span className="comparison-vs">VS</span>
-  
+
         <label>
           Second experiment
           <select
@@ -3048,7 +3187,7 @@ await loadProjects();
             }
           >
             <option value="">Select experiment</option>
-            {experiments.map((experiment) => (
+            {(experiments ?? []).map((experiment) => (
               <option key={experiment.id} value={experiment.id}>
                 {experiment.name} (#{experiment.id})
               </option>
@@ -3056,7 +3195,7 @@ await loadProjects();
           </select>
         </label>
       </div>
-  
+
       {validationFirstId !== "" &&
         validationSecondId !== "" &&
         validationFirstId !== validationSecondId && (
@@ -3066,7 +3205,7 @@ await loadProjects();
             secondExperimentId={validationSecondId}
           />
         )}
-  
+
       {validationFirstId !== "" &&
         validationFirstId === validationSecondId && (
           <p className="comparison-error">
@@ -3097,7 +3236,7 @@ await loadProjects();
         >
             <option value="">Select an experiment</option>
 
-            {experiments.map((experiment) => (
+            {(experiments ?? []).map((experiment) => (
                 <option key={experiment.id} value={experiment.id}>
                     {experiment.name}
                 </option>
@@ -3194,19 +3333,20 @@ await loadProjects();
                             <summary>View build logs</summary>
                             <pre>{result.buildOutput}</pre>
                         </details>
-                        
+
                     )}
-                       
+
                 </div>
             ))
         )}
     </div>
-    
+
     </>
 )}
 
 </div>
-
+            </>
+        )}
 </section>
 )}
 

@@ -4,7 +4,9 @@ import java.net.http.HttpClient;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
@@ -45,72 +47,103 @@ public class ExperimentService {
 }
 
     
-    public Experiment createExperiment(
-            Long projectId,
-            String name,
-            String description) {
-    
-        Project project = projectRepository.findById(projectId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException("Project not found."));
-    
-        Experiment experiment = new Experiment();
-        experiment.setName(name);
-        experiment.setDescription(description);
-        experiment.setProject(project);
-        experiment.setStatus("CREATED");
-        experiment.setWorkspacePath(
-                "pending/" + projectId + "/" + java.util.UUID.randomUUID()
-        );
-    
-        // Save first so the experiment has a database ID.
-        experiment = experimentRepository.saveAndFlush(experiment);
-    
-        try {
-            Map<String, Object> workspace = restClient.post()
-                    .uri(
-                        "/repositories/{repoName}/experiments/{experimentId}/workspace",
-                        project.getName(),
-                        experiment.getId()
-                    )
-                    .retrieve()
-                    .body(Map.class);
-    
-            if (workspace == null || workspace.get("workspace_path") == null) {
-                throw new IllegalStateException(
-                        "FastAPI did not return a workspace path."
-                );
-            }
-    
-            experiment.setWorkspacePath(
-                    workspace.get("workspace_path").toString()
-            );
-    
-            experiment.setStatus("READY");
-    
-        } catch (Exception error) {
-    
-            experiment.setStatus("FAILED");
-            experimentRepository.saveAndFlush(experiment);
-    
-            throw new IllegalStateException(
-                    "Experiment was created, but workspace creation failed: "
-                            + error.getMessage(),
-                    error
-            );
-        }
-    
-        experiment = experimentRepository.save(experiment);
+public Experiment createExperiment(
+    Long projectId,
+    String name,
+    String description,
+    String idempotencyKey) {
 
-experimentEventService.recordEvent(
-        experiment,
-        "CREATED",
-        "Experiment created successfully",
-        "Experiment workspace initialized successfully."
+if (name == null || name.isBlank()) {
+    throw new IllegalArgumentException("Experiment name is required.");
+}
+
+if (idempotencyKey == null || idempotencyKey.isBlank()) {
+    throw new IllegalArgumentException("Idempotency key is required.");
+}
+
+try {
+    UUID.fromString(idempotencyKey);
+} catch (IllegalArgumentException error) {
+    throw new IllegalArgumentException("Invalid idempotency key.");
+}
+
+Project project = projectRepository.findById(projectId)
+        .orElseThrow(() ->
+                new IllegalArgumentException("Project not found."));
+
+// Return the existing experiment for a repeated request.
+var existing = experimentRepository
+        .findByProjectIdAndIdempotencyKey(projectId, idempotencyKey);
+
+if (existing.isPresent()) {
+    return existing.get();
+}
+
+Experiment experiment = new Experiment();
+experiment.setName(name.trim());
+experiment.setDescription(description);
+experiment.setProject(project);
+experiment.setStatus("CREATED");
+experiment.setIdempotencyKey(idempotencyKey);
+experiment.setWorkspacePath(
+        "pending/" + projectId + "/" + UUID.randomUUID()
 );
 
-return experiment;
+// Reserve the request key in the database before calling FastAPI.
+try {
+    experiment = experimentRepository.saveAndFlush(experiment);
+} catch (DataIntegrityViolationException error) {
+    // Another concurrent request may have reserved this key first.
+    return experimentRepository
+            .findByProjectIdAndIdempotencyKey(projectId, idempotencyKey)
+            .orElseThrow(() -> error);
+}
+
+try {
+    Map<String, Object> workspace = restClient.post()
+            .uri(
+                    "/repositories/{repoName}/experiments/{experimentId}/workspace",
+                    project.getName(),
+                    experiment.getId()
+            )
+            .retrieve()
+            .body(Map.class);
+
+    if (workspace == null || workspace.get("workspace_path") == null) {
+        throw new IllegalStateException(
+                "FastAPI did not return a workspace path."
+        );
     }
+
+    experiment.setWorkspacePath(
+            workspace.get("workspace_path").toString()
+    );
+
+    experiment.setStatus("READY");
+
+    experiment = experimentRepository.save(experiment);
+
+    experimentEventService.recordEvent(
+            experiment,
+            "CREATED",
+            "Experiment created successfully",
+            "Experiment workspace initialized successfully."
+    );
+
+    return experiment;
+
+} catch (Exception error) {
+
+    experiment.setStatus("FAILED");
+    experimentRepository.saveAndFlush(experiment);
+
+    throw new IllegalStateException(
+            "Experiment was created, but workspace creation failed: "
+                    + error.getMessage(),
+            error
+    );
+}
+}
     
     @Transactional(readOnly = true)
     public List<Experiment> getExperiments(Long projectId) {
